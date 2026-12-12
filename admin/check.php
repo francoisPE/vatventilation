@@ -18,13 +18,53 @@ if (!$user->hasRight('accounting', 'read') && !$user->admin) {
     accessforbidden();
 }
 
+// 1. Charger les exercices comptables depuis llx_accounting_fiscalyear
+$fiscalYears = array();
+$defaultFiscalYearId = 0;
+$nowTs = dol_now();
+
+$sqlFy = "SELECT rowid, label, date_start, date_end, statut";
+$sqlFy .= " FROM " . MAIN_DB_PREFIX . "accounting_fiscalyear";
+$sqlFy .= " WHERE entity = " . ((int) $conf->entity);
+$sqlFy .= " ORDER BY date_start DESC";
+
+$resFy = $db->query($sqlFy);
+if ($resFy) {
+    while ($objFy = $db->fetch_object($resFy)) {
+        $dStart = $db->jdate($objFy->date_start);
+        $dEnd   = $db->jdate($objFy->date_end);
+        $fyId   = (int) $objFy->rowid;
+
+        $fiscalYears[$fyId] = array(
+            'id'         => $fyId,
+            'label'      => $objFy->label,
+            'date_start' => $dStart,
+            'date_end'   => $dEnd,
+            'statut'     => (int) $objFy->statut
+        );
+
+        // Sélectionner par défaut l'exercice contenant la date du jour (ou le premier exercice ouvert)
+        if ($defaultFiscalYearId === 0 && $dStart <= $nowTs && $nowTs <= $dEnd) {
+            $defaultFiscalYearId = $fyId;
+        }
+    }
+    if ($defaultFiscalYearId === 0 && !empty($fiscalYears)) {
+        $firstFy = reset($fiscalYears);
+        $defaultFiscalYearId = $firstFy['id'];
+    }
+}
+
+// ID de l'exercice choisi (0 = tous les exercices)
+$searchFiscalYear = GETPOSTISSET('search_fiscalyear') ? GETPOSTINT('search_fiscalyear') : $defaultFiscalYearId;
+$selectedFy = ($searchFiscalYear > 0 && isset($fiscalYears[$searchFiscalYear])) ? $fiscalYears[$searchFiscalYear] : null;
+
 $rootsConf = trim(getDolGlobalString('VATVENTILATION_ALLOWED_ROOTS', '704'));
 $allowedRoots = ($rootsConf !== '') ? array_map('trim', explode(',', $rootsConf)) : array();
 
 $excludedConf = trim(getDolGlobalString('VATVENTILATION_EXCLUDED_ACCOUNTS', ''));
 $excludedAccounts = ($excludedConf !== '') ? array_map('trim', explode(',', $excludedConf)) : array();
 
-// 1. Charger les indices actifs depuis llx_c_tva
+// 2. Charger les indices actifs depuis llx_c_tva
 $vatMap = array();
 $sqlTva = "SELECT taux, vat_indice FROM " . MAIN_DB_PREFIX . "c_tva";
 $sqlTva .= " WHERE fk_pays = " . ((int) $mysoc->country_id);
@@ -49,12 +89,16 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
     }
 
     if (!empty($likeClauses)) {
-        // 2. Récupérer les écritures non nulles du grand livre sur les racines autorisées
+        // 3. Récupérer les écritures non nulles du grand livre sur l'exercice comptable sélectionné
         $sqlBk = "SELECT bk.rowid as bk_id, bk.doc_date, bk.doc_ref, bk.fk_doc, bk.numero_compte, bk.label_compte, bk.montant, bk.sens";
         $sqlBk .= " FROM " . MAIN_DB_PREFIX . "accounting_bookkeeping as bk";
         $sqlBk .= " WHERE bk.entity = " . ((int) $conf->entity);
         $sqlBk .= " AND bk.doc_type = 'customer_invoice'";
         $sqlBk .= " AND ROUND(bk.montant, 2) <> 0";
+        if ($selectedFy !== null) {
+            $sqlBk .= " AND bk.doc_date >= '" . $db->idate($selectedFy['date_start']) . "'";
+            $sqlBk .= " AND bk.doc_date <= '" . $db->idate($selectedFy['date_end']) . "'";
+        }
         $sqlBk .= " AND (" . implode(' OR ', $likeClauses) . ")";
         $sqlBk .= " ORDER BY bk.doc_date DESC, bk.doc_ref DESC";
 
@@ -69,7 +113,7 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
             }
         }
 
-        // 3. Charger les lignes de factures (sans dépendre de total_ht pour compatibilité factures de situation)
+        // 4. Charger les lignes de factures (compatible factures de situation)
         $invoiceLinesByRoot = array();
         $invoiceValidAccounts = array();
 
@@ -86,7 +130,6 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
             $resLines = $db->query($sqlLines);
             if ($resLines) {
                 while ($line = $db->fetch_object($resLines)) {
-                    // Ignorer les lignes de situation à 0% d'avancement ou quantité nulle
                     if ((float) $line->qty == 0 || (float) $line->subprice == 0) {
                         continue;
                     }
@@ -97,19 +140,16 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
                     $facId = (int) $line->fk_facture;
                     $rateKey = (string) ((float) $line->tva_tx);
 
-                    // Compte père de la ligne (priorité au produit, sinon compte ventilé)
                     $baseAccount = !empty($line->prod_account) ? trim($line->prod_account) : trim((string) $line->ventil_account);
                     if (!VATventilationHelper::isAccountAllowed($baseAccount, $allowedRoots)) {
                         continue;
                     }
 
-                    // Extraire la racine réelle avant l'indice si le compte fait déjà 8 chiffres
                     $cleanRoot = $baseAccount;
                     if (strlen($baseAccount) >= 8) {
                         $cleanRoot = rtrim(substr($baseAccount, 0, 7), '0');
                     }
 
-                    // Calculer le sous-compte théorique sur 8 chiffres selon le taux de TVA
                     $indexedAccount = $baseAccount;
                     $isExcluded = false;
 
@@ -119,9 +159,6 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
                         $isExcluded = in_array($indexedAccount, $excludedAccounts);
                     }
 
-                    // Mémoriser les comptes valides pour cette facture :
-                    // - le compte indicé sur 8 chiffres (s'il n'est pas exclu)
-                    // - ou le compte père lui-même si le sous-compte indicé est exclu
                     if (!isset($invoiceValidAccounts[$facId])) {
                         $invoiceValidAccounts[$facId] = array();
                     }
@@ -131,7 +168,6 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
                         $invoiceValidAccounts[$facId][$cleanRoot] = true;
                     }
 
-                    // Stocker les infos regroupées par racine exacte (ex: '70424', '70411', '7043')
                     if (!isset($invoiceLinesByRoot[$facId])) {
                         $invoiceLinesByRoot[$facId] = array();
                     }
@@ -139,9 +175,8 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
                         $invoiceLinesByRoot[$facId][$cleanRoot] = array();
                     }
 
-                    $keyTarget = $indexedAccount;
-                    if (!isset($invoiceLinesByRoot[$facId][$cleanRoot][$keyTarget])) {
-                        $invoiceLinesByRoot[$facId][$cleanRoot][$keyTarget] = array(
+                    if (!isset($invoiceLinesByRoot[$facId][$cleanRoot][$indexedAccount])) {
+                        $invoiceLinesByRoot[$facId][$cleanRoot][$indexedAccount] = array(
                             'expectedAccount' => $indexedAccount,
                             'isExcluded'      => $isExcluded,
                             'tva_rates'       => array(),
@@ -149,28 +184,25 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
                         );
                     }
 
-                    $invoiceLinesByRoot[$facId][$cleanRoot][$keyTarget]['tva_rates'][$rateKey] = price2num($line->tva_tx) . '%';
-                    if (!empty($line->prod_ref) && !in_array($line->prod_ref, $invoiceLinesByRoot[$facId][$cleanRoot][$keyTarget]['products'])) {
-                        $invoiceLinesByRoot[$facId][$cleanRoot][$keyTarget]['products'][] = $line->prod_ref;
+                    $invoiceLinesByRoot[$facId][$cleanRoot][$indexedAccount]['tva_rates'][$rateKey] = price2num($line->tva_tx) . '%';
+                    if (!empty($line->prod_ref) && !in_array($line->prod_ref, $invoiceLinesByRoot[$facId][$cleanRoot][$indexedAccount]['products'])) {
+                        $invoiceLinesByRoot[$facId][$cleanRoot][$indexedAccount]['products'][] = $line->prod_ref;
                     }
                 }
             }
         }
 
-        // 4. Comparer chaque écriture du grand livre avec les comptes attendus de sa facture
+        // 5. Comparer chaque écriture du grand livre avec les comptes attendus de sa facture
         foreach ($bkEntries as $bk) {
             $facId = (int) $bk->fk_doc;
             $bkAccount = trim($bk->numero_compte);
 
-            // Si le compte enregistré en compta est valide pour cette facture => pas d'anomalie
             if (isset($invoiceValidAccounts[$facId][$bkAccount])) {
                 continue;
             }
 
-            // Retrouver la racine exacte du compte enregistré (ex: '70424002' => '70424', '70424' => '70424')
             $bkRoot = (strlen($bkAccount) >= 8) ? rtrim(substr($bkAccount, 0, 7), '0') : $bkAccount;
 
-            // Rechercher uniquement parmi les lignes de cette facture ayant la MÊME racine exacte
             if (!empty($invoiceLinesByRoot[$facId][$bkRoot])) {
                 foreach ($invoiceLinesByRoot[$facId][$bkRoot] as $expData) {
                     if ($expData['expectedAccount'] !== $bkAccount) {
@@ -201,7 +233,33 @@ llxHeader('', 'Vérification ventilation TVA');
 
 print load_fiche_titre('Vérification des écritures comptables / Indices TVA', '', 'title_accountancy');
 
+// Barre de sélection de l'exercice comptable (llx_accounting_fiscalyear)
+print '<form method="GET" action="' . $_SERVER['PHP_SELF'] . '" style="margin-bottom: 15px;">';
+print '<div class="fichecenter">';
+print '<table class="noborder centpercent">';
+print '<tr class="oddeven">';
+print '<td style="width: 180px;"><strong>Exercice comptable :</strong></td>';
+print '<td>';
+print '<select name="search_fiscalyear" class="flat" onchange="this.form.submit();">';
+print '<option value="0"' . ($searchFiscalYear === 0 ? ' selected="selected"' : '') . '>Tous les exercices comptables</option>';
+foreach ($fiscalYears as $fyId => $fy) {
+    $selected = ($searchFiscalYear === $fyId) ? ' selected="selected"' : '';
+    $periodText = dol_print_date($fy['date_start'], 'day') . ' - ' . dol_print_date($fy['date_end'], 'day');
+    $statusText = !empty($fy['statut']) ? ' [Clôturé]' : ' [Ouvert]';
+    print '<option value="' . $fyId . '"' . $selected . '>' . dol_escape_htmltag($fy['label']) . ' (' . $periodText . ')' . $statusText . '</option>';
+}
+print '</select> ';
+print '<input type="submit" class="button small" value="' . $langs->trans("Filter") . '">';
+print '</td>';
+print '</tr>';
+print '</table>';
+print '</div>';
+print '</form>';
+
 print '<div class="info">';
+if ($selectedFy !== null) {
+    print 'Contrôle sur l\'exercice comptable <strong>' . dol_escape_htmltag($selectedFy['label']) . '</strong> (du ' . dol_print_date($selectedFy['date_start'], 'day') . ' au ' . dol_print_date($selectedFy['date_end'], 'day') . '). ';
+}
 print 'Cette page liste les écritures du grand livre (factures clients) dont le <strong>sous-compte comptable</strong> ne correspond pas au compte indicé attendu pour la TVA de la ligne de facture.';
 print '</div>';
 
@@ -242,7 +300,12 @@ if (!empty($anomalies)) {
         print '</tr>';
     }
 } else {
-    print '<tr class="oddeven"><td colspan="7" class="center opacitymedium">Aucune anomalie détectée : toutes les écritures correspondent aux indices TVA configurés.</td></tr>';
+    $msgEmpty = 'Aucune anomalie détectée';
+    if ($selectedFy !== null) {
+        $msgEmpty .= ' sur l\'exercice ' . dol_escape_htmltag($selectedFy['label']);
+    }
+    $msgEmpty .= ' : toutes les écritures correspondent aux indices TVA configurés.';
+    print '<tr class="oddeven"><td colspan="7" class="center opacitymedium">' . $msgEmpty . '</td></tr>';
 }
 
 print '</table>';
