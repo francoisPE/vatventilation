@@ -1,0 +1,120 @@
+<?php
+
+require_once DOL_DOCUMENT_ROOT . '/accountancy/class/accountingaccount.class.php';
+
+class VATventilationHelper
+{
+    public static function isAccountAllowed($accountNumber, $allowedRoots)
+    {
+        $accountNumber = trim((string) $accountNumber);
+        if ($accountNumber === '' || empty($allowedRoots)) {
+            return false;
+        }
+
+        foreach ($allowedRoots as $root) {
+            $root = trim((string) $root);
+            if ($root !== '' && strpos($accountNumber, $root) === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function buildTargetAccountNumber($realAccount, $vatIndice)
+    {
+        $realAccount = trim((string) $realAccount);
+        $vatIndice = trim((string) $vatIndice);
+
+        $padLength = max(strlen($realAccount), 8 - strlen($vatIndice));
+
+        return str_pad($realAccount, $padLength, '0', STR_PAD_RIGHT) . $vatIndice;
+    }
+
+    /**
+     * Source unique de vérité : résout le compte indicé sur 8 chiffres et son statut
+     * pour n'importe quelle ligne (avec produit OU ligne libre choisie manuellement).
+     *
+     * @return array|null ['parent' => '70421', 'target' => '70421002', 'status' => 'active'|'inactive'|'create', 'rate' => '10']
+     */
+    public static function resolveTargetForLine($db, $baseAccount, $vatRate, $allowedRoots, $excludedAccounts, $vatMap)
+    {
+        $baseAccount = trim((string) $baseAccount);
+        $rateKey = (string) ((float) $vatRate);
+
+        if (!self::isAccountAllowed($baseAccount, $allowedRoots) || !isset($vatMap[$rateKey])) {
+            return null;
+        }
+
+        $indice = $vatMap[$rateKey];
+        $targetAccount = self::buildTargetAccountNumber($baseAccount, $indice);
+
+        if (in_array($targetAccount, $excludedAccounts)) {
+            return null;
+        }
+
+        $accTarget = new AccountingAccount($db);
+        if ($accTarget->fetch(0, $targetAccount, true) > 0 && $accTarget->id > 0) {
+            $status = !empty($accTarget->active) ? 'active' : 'inactive';
+        } else {
+            $status = 'create';
+        }
+
+        return array(
+            'parent' => $baseAccount,
+            'target' => $targetAccount,
+            'status' => $status,
+            'rate'   => price2num($vatRate)
+        );
+    }
+
+    /**
+     * Récupère l'ID du compte indicé, le bloque s'il est inactif (Option B),
+     * ou le crée par copie du compte père avec libellé "Compte père - X%" et groupe personnalisé.
+     */
+    public static function getOrCreateIndexedAccount($db, $user, $parentAccountNumber, $targetAccountNumber, $vatRate)
+    {
+        $accTarget = new AccountingAccount($db);
+        if ($accTarget->fetch(0, $targetAccountNumber, true) > 0 && $accTarget->id > 0) {
+            if (empty($accTarget->active)) {
+                setEventMessages('Ventilation indicée ignorée : le compte ' . $targetAccountNumber . ' est désactivé dans le plan comptable.', null, 'warnings');
+                return 0;
+            }
+            return (int) $accTarget->id;
+        }
+
+        $accParent = new AccountingAccount($db);
+        if ($accParent->fetch(0, $parentAccountNumber, true) <= 0 || $accParent->id <= 0) {
+            return 0;
+        }
+
+        $newAcc = new AccountingAccount($db);
+        $newAcc->fk_pcg_version         = $accParent->fk_pcg_version;
+        $newAcc->pcg_type               = $accParent->pcg_type;
+        $newAcc->pcg_subtype            = $accParent->pcg_subtype;
+        $newAcc->account_number         = $targetAccountNumber;
+        $newAcc->account_parent         = $accParent->id;
+        $newAcc->label                  = trim($accParent->label) . ' - ' . price2num($vatRate) . '%';
+        $newAcc->labelshort             = $accParent->labelshort;
+        $newAcc->fk_accounting_category = $accParent->fk_accounting_category;
+        $newAcc->reconcilable           = $accParent->reconcilable;
+        $newAcc->centralized           = $accParent->centralized;
+        $newAcc->active                 = 1;
+
+        $newId = $newAcc->create($user);
+
+        if ($newId > 0) {
+            if (!empty($accParent->fk_accounting_category) && $accParent->fk_accounting_category > 0) {
+                $sqlCat = "UPDATE " . MAIN_DB_PREFIX . "accounting_account";
+                $sqlCat .= " SET fk_accounting_category = " . ((int) $accParent->fk_accounting_category);
+                $sqlCat .= " WHERE rowid = " . ((int) $newId);
+                $db->query($sqlCat);
+            }
+
+            setEventMessages('Compte comptable indicé créé : ' . $targetAccountNumber . ' (' . $newAcc->label . ')', null, 'mesgs');
+            return (int) $newId;
+        }
+
+        return 0;
+    }
+}
