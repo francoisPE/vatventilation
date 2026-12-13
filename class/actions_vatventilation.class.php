@@ -53,15 +53,16 @@ class ActionsVATventilation
         }
 
         if ($action == 'ventil') {
-            $mesCodes = GETPOST('mesCodes', 'array');
+            $postKey = GETPOSTISSET('toselect') ? 'toselect' : 'mesCodes';
+            $selectedLines = GETPOST($postKey, 'array');
 
-            if (!empty($mesCodes)) {
+            if (!empty($selectedLines)) {
                 list($allowedRoots, $excludedAccounts, $vatMap) = $this->getConfigData();
 
                 $cacheTargetIds = array();
                 $linesToKeepForStandard = array();
 
-                foreach ($mesCodes as $lineId) {
+                foreach ($selectedLines as $lineId) {
                     $lineId = (int) $lineId;
 
                     $lineSuggestedId = GETPOSTINT('codeventil_' . $lineId);
@@ -114,7 +115,9 @@ class ActionsVATventilation
                     $linesToKeepForStandard[] = $lineId;
                 }
 
-                $_POST['mesCodes'] = $linesToKeepForStandard;
+                // Retirer les lignes déjà ventilées par le module pour que Dolibarr ne les écrase pas
+                $_POST[$postKey] = $linesToKeepForStandard;
+                $_REQUEST[$postKey] = $linesToKeepForStandard;
             }
         }
 

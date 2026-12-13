@@ -91,10 +91,10 @@ class VATventilationHelper
         $newAcc->account_number         = $targetAccountNumber;
         $newAcc->account_parent         = $accParent->id;
         $newAcc->label                  = trim($accParent->label) . ' - ' . price2num($vatRate) . '%';
-        $newAcc->labelshort             = $accParent->labelshort;
+        $newAcc->labelshort             = dol_trunc($accParent->labelshort, 32, 'right', 'UTF-8', 1);
         $newAcc->fk_accounting_category = $accParent->fk_accounting_category;
         $newAcc->reconcilable           = $accParent->reconcilable;
-        $newAcc->centralized           = $accParent->centralized;
+        $newAcc->centralized            = $accParent->centralized;
         $newAcc->active                 = 1;
 
         $newId = $newAcc->create($user);
@@ -109,8 +109,9 @@ class VATventilationHelper
 
             setEventMessages('Compte comptable indicé créé : ' . $targetAccountNumber . ' (' . $newAcc->label . ')', null, 'mesgs');
             return (int) $newId;
+        } else {
+            setEventMessages('Erreur création compte ' . $targetAccountNumber . ' : ' . $newAcc->error, $newAcc->errors, 'errors');
         }
-
         return 0;
     }
 }
