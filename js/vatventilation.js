@@ -96,7 +96,6 @@ document.addEventListener("DOMContentLoaded", function () {
         };
     }
 
-    // 1. Affichage initial sur toutes les lignes
     const rows = document.querySelectorAll("table.liste tbody tr, table.liste tr.oddeven");
     rows.forEach(function (row) {
         const cells = row.querySelectorAll("td");
@@ -115,7 +114,6 @@ document.addEventListener("DOMContentLoaded", function () {
         renderBadge(targetCell, initialInfo);
     });
 
-    // 2. Écoute déléguée sur tout changement de menu déroulant (natif + Select2 AJAX)
     function handleSelectChange(selectElement) {
         const row = selectElement.closest("tr");
         if (!row) {
@@ -133,7 +131,6 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         const targetCell = cells[cells.length - 2];
-        // Laisser Select2 mettre à jour son texte rendu avant de recalculer
         setTimeout(function () {
             const updatedInfo = resolveFromCell(targetCell, lineMeta);
             renderBadge(targetCell, updatedInfo);

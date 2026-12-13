@@ -15,7 +15,6 @@ document.addEventListener("DOMContentLoaded", function () {
         pBox.indeterminate = (checkedCount > 0 && checkedCount < cBoxes.length);
     }
 
-    // 1. Clic sur "Inclure" (tout cocher / tout décocher)
     if (chkAll) {
         chkAll.addEventListener("change", function () {
             const state = this.checked;
@@ -29,7 +28,6 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // 2. Clic sur un compte père => coche/décoche tous ses sous-comptes
     parentBoxes.forEach(function (pBox) {
         const pCode = pBox.dataset.parent;
         refreshParentState(pCode);
@@ -43,7 +41,6 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
 
-    // 3. Clic sur un sous-compte => met à jour l'état de son compte père
     childBoxes.forEach(function (cBox) {
         cBox.addEventListener("change", function () {
             refreshParentState(this.dataset.childOf);

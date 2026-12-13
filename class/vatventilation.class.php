@@ -33,9 +33,6 @@ class VATventilationHelper
 
     /**
      * Source unique de vérité : résout le compte indicé sur 8 chiffres et son statut
-     * pour n'importe quelle ligne (avec produit OU ligne libre choisie manuellement).
-     *
-     * @return array|null ['parent' => '70421', 'target' => '70421002', 'status' => 'active'|'inactive'|'create', 'rate' => '10']
      */
     public static function resolveTargetForLine($db, $baseAccount, $vatRate, $allowedRoots, $excludedAccounts, $vatMap)
     {
@@ -69,8 +66,7 @@ class VATventilationHelper
     }
 
     /**
-     * Récupère l'ID du compte indicé, le bloque s'il est inactif (Option B),
-     * ou le crée par copie du compte père avec libellé "Compte père - X%" et groupe personnalisé.
+     * Récupère l'ID du compte indicé, l'ignore s'il est inactif, ou le crée par copie du compte père
      */
     public static function getOrCreateIndexedAccount($db, $user, $parentAccountNumber, $targetAccountNumber, $vatRate)
     {

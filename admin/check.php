@@ -43,7 +43,6 @@ if ($resFy) {
             'statut'     => (int) $objFy->statut
         );
 
-        // Sélectionner par défaut l'exercice contenant la date du jour (ou le premier exercice ouvert)
         if ($defaultFiscalYearId === 0 && $dStart <= $nowTs && $nowTs <= $dEnd) {
             $defaultFiscalYearId = $fyId;
         }
@@ -54,7 +53,6 @@ if ($resFy) {
     }
 }
 
-// ID de l'exercice choisi (0 = tous les exercices)
 $searchFiscalYear = GETPOSTISSET('search_fiscalyear') ? GETPOSTINT('search_fiscalyear') : $defaultFiscalYearId;
 $selectedFy = ($searchFiscalYear > 0 && isset($fiscalYears[$searchFiscalYear])) ? $fiscalYears[$searchFiscalYear] : null;
 
@@ -113,12 +111,12 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
             }
         }
 
-        // 4. Charger les lignes de factures (compatible factures de situation)
+        // 4. Charger les lignes de factures
         $invoiceLinesByRoot = array();
         $invoiceValidAccounts = array();
 
         if (!empty($invoiceIds)) {
-            $sqlLines = "SELECT fd.rowid as line_id, fd.fk_facture, fd.tva_tx, fd.qty, fd.subprice, fd.situation_percent,";
+            $sqlLines = "SELECT fd.rowid as line_id, fd.fk_facture, fd.tva_tx, fd.qty, fd.subprice,";
             $sqlLines .= " p.ref as prod_ref, p.accountancy_code_sell as prod_account,";
             $sqlLines .= " aa.account_number as ventil_account";
             $sqlLines .= " FROM " . MAIN_DB_PREFIX . "facturedet as fd";
@@ -130,12 +128,6 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
             $resLines = $db->query($sqlLines);
             if ($resLines) {
                 while ($line = $db->fetch_object($resLines)) {
-                    if ((float) $line->qty == 0 || (float) $line->subprice == 0) {
-                        continue;
-                    }
-                    if ($line->situation_percent !== null && (float) $line->situation_percent == 0) {
-                        continue;
-                    }
 
                     $facId = (int) $line->fk_facture;
                     $rateKey = (string) ((float) $line->tva_tx);

@@ -1,1 +1,1 @@
-ALTER TABLE llx_c_tva ADD COLUMN vat_indice varchar(16) DEFAULT NULL;
+ALTER TABLE llx_c_tva ADD COLUMN vat_indice VARCHAR(10) NULL DEFAULT NULL;
