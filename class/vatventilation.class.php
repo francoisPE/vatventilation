@@ -46,14 +46,15 @@ class VATventilationHelper
         $indice = $vatMap[$rateKey];
         $targetAccount = self::buildTargetAccountNumber($baseAccount, $indice);
 
-        if (in_array($targetAccount, $excludedAccounts)) {
-            return null;
-        }
-
         $accTarget = new AccountingAccount($db);
         if ($accTarget->fetch(0, $targetAccount, true) > 0 && $accTarget->id > 0) {
             $status = !empty($accTarget->active) ? 'active' : 'inactive';
         } else {
+            // Vérifier que le compte père existe bien avant de proposer la création (badge orange)
+            $accParent = new AccountingAccount($db);
+            if ($accParent->fetch(0, $baseAccount, true) <= 0 || $accParent->id <= 0) {
+                return null;
+            }
             $status = 'create';
         }
 

@@ -34,6 +34,7 @@ if ($action == 'update') {
     $allowedRootsInput = GETPOST('VATVENTILATION_ALLOWED_ROOTS', 'alphanohtml');
     $cleanRoots = implode(',', array_filter(array_map('trim', explode(',', $allowedRootsInput))));
     dolibarr_set_const($db, 'VATVENTILATION_ALLOWED_ROOTS', $cleanRoots, 'chaine', 0, '', $conf->entity);
+    dolibarr_del_const($db, 'VATVENTILATION_EXCLUDED_ACCOUNTS', $conf->entity);
 
     $indices = GETPOST('vat_indice', 'array');
     if (is_array($indices)) {
@@ -47,26 +48,14 @@ if ($action == 'update') {
         }
     }
 
-    $displayedSubAccounts = GETPOST('displayed_subaccounts', 'array');
-    $checkedSubAccounts   = GETPOST('checked_subaccounts', 'array');
-    $subaccountParents    = GETPOST('subaccount_parent', 'array');
-    $subaccountRates      = GETPOST('subaccount_rate', 'array');
+    // Créer immédiatement uniquement les sous-comptes explicitement cochés
+    $checkedSubAccounts = GETPOST('checked_subaccounts', 'array');
+    $subaccountParents  = GETPOST('subaccount_parent', 'array');
+    $subaccountRates    = GETPOST('subaccount_rate', 'array');
 
-    $excludedAccounts = array();
-    $checkedSet = is_array($checkedSubAccounts) ? array_map('trim', $checkedSubAccounts) : array();
-
-    if (is_array($displayedSubAccounts)) {
-        foreach ($displayedSubAccounts as $subAcc) {
-            $subClean = trim($subAcc);
-            if ($subClean !== '' && !in_array($subClean, $checkedSet)) {
-                $excludedAccounts[] = $subClean;
-            }
-        }
-    }
-    dolibarr_set_const($db, 'VATVENTILATION_EXCLUDED_ACCOUNTS', implode(',', $excludedAccounts), 'chaine', 0, '', $conf->entity);
-
-    if (is_array($checkedSet)) {
-        foreach ($checkedSet as $subClean) {
+    if (is_array($checkedSubAccounts)) {
+        foreach ($checkedSubAccounts as $subClean) {
+            $subClean = trim($subClean);
             if ($subClean !== '' && isset($subaccountParents[$subClean])) {
                 $parentCode = trim($subaccountParents[$subClean]);
                 $rateVal    = isset($subaccountRates[$subClean]) ? $subaccountRates[$subClean] : 0;
@@ -80,9 +69,6 @@ if ($action == 'update') {
 
 $allowedRootsVal = getDolGlobalString('VATVENTILATION_ALLOWED_ROOTS', '704');
 $rootsArray = array_filter(array_map('trim', explode(',', $allowedRootsVal)));
-
-$excludedVal = getDolGlobalString('VATVENTILATION_EXCLUDED_ACCOUNTS', '');
-$excludedArray = array_filter(array_map('trim', explode(',', $excludedVal)));
 
 $activeVatRates = array();
 $sqlTvaList = "SELECT rowid, code, taux, note, vat_indice FROM " . MAIN_DB_PREFIX . "c_tva";
@@ -118,7 +104,6 @@ if (!empty($rootsArray) && $pcgVersion !== '') {
         $likeClauses[] = "account_number LIKE '" . $db->escape($r) . "%'";
     }
 
-    // 1. Charger les libellés et statuts du plan comptable (sans alimenter $matchingAccounts)
     $sqlChart = "SELECT rowid, account_number, label, active FROM " . MAIN_DB_PREFIX . "accounting_account";
     $sqlChart .= " WHERE fk_pcg_version = '" . $db->escape($pcgVersion) . "'";
     $sqlChart .= " AND entity = " . ((int) $conf->entity);
@@ -134,7 +119,6 @@ if (!empty($rootsArray) && $pcgVersion !== '') {
         }
     }
 
-    // 2. Récupérer UNIQUEMENT les comptes de vente attachés à des produits/services
     $prodLikeClauses = array();
     foreach ($rootsArray as $r) {
         $prodLikeClauses[] = "accountancy_code_sell LIKE '" . $db->escape($r) . "%'";
@@ -157,7 +141,7 @@ if (!empty($rootsArray) && $pcgVersion !== '') {
 
 llxHeader('', 'Configuration VATventilation');
 
-$linkback = '<a href="' . DOL_URL_ROOT . '/custom/vatventilation/admin/check.php" class="button">Vérifier les écritures</a> ';
+$linkback = '<a href="' . DOL_URL_ROOT . '/custom/vatventilation/tabs/definition.php" class="button">Définition TVA / Sous-comptes</a> ';
 $linkback .= '<a href="' . DOL_URL_ROOT . '/admin/modules.php?restore_lastsearch_values=1">' . $langs->trans("BackToModuleList") . '</a>';
 print load_fiche_titre('Configuration de la ventilation TVA indicée (8 chiffres)', $linkback, 'title_setup');
 
@@ -172,7 +156,7 @@ print '<td>Valeur</td>';
 print '</tr>';
 
 print '<tr class="oddeven">';
-print '<td class="titlefield"><strong>Racines comptables autorisées</strong><br><span class="opacitymedium">Préfixes des comptes de vente concernés (séparés par une virgule, ex : 704 ou 704,706)</span></td>';
+print '<td class="titlefield"><strong>Racines comptables autorisées</strong><br><span class="opacitymedium">Préfixes des comptes de vente concernés (séparés par une virgule, ex : 704,741)</span></td>';
 print '<td><input type="text" name="VATVENTILATION_ALLOWED_ROOTS" value="' . dol_escape_htmltag($allowedRootsVal) . '" class="minwidth300"></td>';
 print '</tr>';
 print '</table>';
@@ -202,12 +186,12 @@ print '</table>';
 
 print '<br>';
 
-print load_fiche_titre('Aperçu et sélection des comptes et sous-comptes indicés (' . dol_escape_htmltag($pcgVersion) . ')', '', '');
-print '<div class="info">Cochez les sous-comptes sur 8 chiffres à activer. Les sous-comptes cochés qui n\'existent pas encore seront <strong>créés automatiquement</strong> lors de l\'enregistrement ; les sous-comptes décochés seront <strong>ignorés</strong> lors de la ventilation.</div>';
+print load_fiche_titre('Aperçu et pré-création des sous-comptes indicés (' . dol_escape_htmltag($pcgVersion) . ')', '', '');
+print '<div class="info">Les sous-comptes cochés existent dans le plan comptable (<strong>badge vert</strong> sur les factures). Les sous-comptes non cochés dont le compte père existe seront <strong>créés automatiquement à la volée</strong> lors de la ventilation d\'une facture (<strong>badge orange « à créer »</strong>), ou dès maintenant si vous les cochez avant d\'enregistrer.</div>';
 
 print '<table class="noborder centpercent">';
 print '<tr class="liste_titre">';
-print '<td style="width: 75px;"><label><input type="checkbox" id="chk-all-accounts" checked> Inclure</label></td>';
+print '<td style="width: 85px;"><label><input type="checkbox" id="chk-all-accounts"> Créer</label></td>';
 print '<td>Compte / Sous-compte</td>';
 print '<td>Libellé dans le plan comptable</td>';
 print '<td>Statut</td>';
@@ -219,7 +203,7 @@ if (!empty($matchingAccounts)) {
         $parentLabel  = $parentExists ? $existingChartAccounts[$code]['label'] : '<span class="error">Compte père absent du plan comptable !</span>';
 
         print '<tr class="liste_titre_create" style="background-color: #f4f4f4;">';
-        print '<td><input type="checkbox" class="chk-parent" data-parent="' . dol_escape_htmltag($code) . '" checked></td>';
+        print '<td><input type="checkbox" class="chk-parent" data-parent="' . dol_escape_htmltag($code) . '"></td>';
         print '<td><strong>' . dol_escape_htmltag($code) . '</strong></td>';
         print '<td><strong>' . ($parentExists ? dol_escape_htmltag($parentLabel) : $parentLabel) . '</strong></td>';
         print '<td>' . ($parentExists ? '<span class="badge badge-status4">Compte père</span>' : '<span class="badge badge-status8">Manquant</span>') . '</td>';
@@ -228,10 +212,9 @@ if (!empty($matchingAccounts)) {
         if (!empty($indexedVatRates)) {
             foreach ($indexedVatRates as $rateKey => $vatInfo) {
                 $targetNumber = VATventilationHelper::buildTargetAccountNumber($code, $vatInfo['indice']);
-                $isChildExcluded = in_array($targetNumber, $excludedArray);
-                $childCheckedAttr = $isChildExcluded ? '' : ' checked';
-
                 $subExists = isset($existingChartAccounts[$targetNumber]);
+                $childCheckedAttr = ($subExists && !empty($existingChartAccounts[$targetNumber]['active'])) ? ' checked' : '';
+
                 if ($subExists) {
                     $subLabel = dol_escape_htmltag($existingChartAccounts[$targetNumber]['label']);
                     $subStatus = !empty($existingChartAccounts[$targetNumber]['active'])
@@ -241,13 +224,12 @@ if (!empty($matchingAccounts)) {
                     $previewLabel = ($parentExists ? trim($existingChartAccounts[$code]['label']) : $code) . ' - ' . price2num($vatInfo['taux']) . '%';
                     $subLabel = '<span class="opacitymedium">' . dol_escape_htmltag($previewLabel) . '</span>';
                     $subStatus = $parentExists
-                        ? '<span class="badge badge-status1">À créer lors de l\'enregistrement</span>'
+                        ? '<span class="badge badge-status1">À créer (à la volée ou si coché)</span>'
                         : '<span class="badge badge-status8">Création impossible (père manquant)</span>';
                 }
 
                 print '<tr class="oddeven">';
                 print '<td style="padding-left: 25px;">';
-                print '<input type="hidden" name="displayed_subaccounts[]" value="' . dol_escape_htmltag($targetNumber) . '">';
                 print '<input type="hidden" name="subaccount_parent[' . dol_escape_htmltag($targetNumber) . ']" value="' . dol_escape_htmltag($code) . '">';
                 print '<input type="hidden" name="subaccount_rate[' . dol_escape_htmltag($targetNumber) . ']" value="' . dol_escape_htmltag($vatInfo['taux']) . '">';
                 print '<input type="checkbox" class="chk-child" data-child-of="' . dol_escape_htmltag($code) . '" name="checked_subaccounts[]" value="' . dol_escape_htmltag($targetNumber) . '"' . $childCheckedAttr . '>';

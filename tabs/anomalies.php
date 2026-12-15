@@ -18,7 +18,7 @@ if (!$user->hasRight('accounting', 'read') && !$user->admin) {
     accessforbidden();
 }
 
-// 1. Charger les exercices comptables depuis llx_accounting_fiscalyear
+// 1. Exercices comptables (llx_accounting_fiscalyear)
 $fiscalYears = array();
 $defaultFiscalYearId = 0;
 $nowTs = dol_now();
@@ -62,7 +62,7 @@ $allowedRoots = ($rootsConf !== '') ? array_map('trim', explode(',', $rootsConf)
 $excludedConf = trim(getDolGlobalString('VATVENTILATION_EXCLUDED_ACCOUNTS', ''));
 $excludedAccounts = ($excludedConf !== '') ? array_map('trim', explode(',', $excludedConf)) : array();
 
-// 2. Charger les indices actifs depuis llx_c_tva
+// 2. Indices actifs depuis llx_c_tva
 $vatMap = array();
 $sqlTva = "SELECT taux, vat_indice FROM " . MAIN_DB_PREFIX . "c_tva";
 $sqlTva .= " WHERE fk_pays = " . ((int) $mysoc->country_id);
@@ -87,7 +87,7 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
     }
 
     if (!empty($likeClauses)) {
-        // 3. Récupérer les écritures non nulles du grand livre sur l'exercice comptable sélectionné
+        // 3. Écritures non nulles du Grand Livre sur l'exercice sélectionné
         $sqlBk = "SELECT bk.rowid as bk_id, bk.doc_date, bk.doc_ref, bk.fk_doc, bk.numero_compte, bk.label_compte, bk.montant, bk.sens";
         $sqlBk .= " FROM " . MAIN_DB_PREFIX . "accounting_bookkeeping as bk";
         $sqlBk .= " WHERE bk.entity = " . ((int) $conf->entity);
@@ -111,12 +111,12 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
             }
         }
 
-        // 4. Charger les lignes de factures
+        // 4. Lignes de factures (product_type IN (0, 1))
         $invoiceLinesByRoot = array();
         $invoiceValidAccounts = array();
 
         if (!empty($invoiceIds)) {
-            $sqlLines = "SELECT fd.rowid as line_id, fd.fk_facture, fd.tva_tx, fd.qty, fd.subprice,";
+            $sqlLines = "SELECT fd.rowid as line_id, fd.fk_facture, fd.tva_tx,";
             $sqlLines .= " p.ref as prod_ref, p.accountancy_code_sell as prod_account,";
             $sqlLines .= " aa.account_number as ventil_account";
             $sqlLines .= " FROM " . MAIN_DB_PREFIX . "facturedet as fd";
@@ -128,7 +128,6 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
             $resLines = $db->query($sqlLines);
             if ($resLines) {
                 while ($line = $db->fetch_object($resLines)) {
-
                     $facId = (int) $line->fk_facture;
                     $rateKey = (string) ((float) $line->tva_tx);
 
@@ -184,7 +183,7 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
             }
         }
 
-        // 5. Comparer chaque écriture du grand livre avec les comptes attendus de sa facture
+        // 5. Comparer chaque écriture du Grand Livre avec les sous-comptes attendus
         foreach ($bkEntries as $bk) {
             $facId = (int) $bk->fk_doc;
             $bkAccount = trim($bk->numero_compte);
@@ -217,20 +216,20 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
         }
     }
 }
-
 /*
  * Affichage
  */
-llxHeader('', 'Vérification ventilation TVA');
+llxHeader('', 'Contrôle des anomalies GL');
 
-print load_fiche_titre('Vérification des écritures comptables / Indices TVA', '', 'title_accountancy');
+$linkback = '<a href="' . DOL_URL_ROOT . '/custom/vatventilation/tabs/definition.php" class="button">Définition TVA / Sous-comptes</a> ';
+$linkback .= '<a href="' . DOL_URL_ROOT . '/custom/vatventilation/tabs/balance.php" class="button">Balance Grand Livre / TVA</a>';
+print load_fiche_titre('Contrôle des anomalies Grand Livre / Indices TVA', $linkback, 'title_accountancy');
 
-// Barre de sélection de l'exercice comptable (llx_accounting_fiscalyear)
 print '<form method="GET" action="' . $_SERVER['PHP_SELF'] . '" style="margin-bottom: 15px;">';
 print '<div class="fichecenter">';
 print '<table class="noborder centpercent">';
 print '<tr class="oddeven">';
-print '<td style="width: 180px;"><strong>Exercice comptable :</strong></td>';
+print '<td class="titlefield"><strong>Exercice comptable :</strong></td>';
 print '<td>';
 print '<select name="search_fiscalyear" class="flat" onchange="this.form.submit();">';
 print '<option value="0"' . ($searchFiscalYear === 0 ? ' selected="selected"' : '') . '>Tous les exercices comptables</option>';
