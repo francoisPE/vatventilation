@@ -65,6 +65,14 @@ if ($resFy) {
 $searchFiscalYear = GETPOSTISSET('search_fiscalyear') ? GETPOSTINT('search_fiscalyear') : $defaultFiscalYearId;
 $selectedFy = ($searchFiscalYear > 0 && isset($fiscalYears[$searchFiscalYear])) ? $fiscalYears[$searchFiscalYear] : null;
 
+// Récupération de l'intervalle de dates personnalisé
+$searchDateStart = dol_mktime(0, 0, 0, GETPOSTINT('search_date_startmonth'), GETPOSTINT('search_date_startday'), GETPOSTINT('search_date_startyear'));
+$searchDateEnd   = dol_mktime(23, 59, 59, GETPOSTINT('search_date_endmonth'), GETPOSTINT('search_date_endday'), GETPOSTINT('search_date_endyear'));
+
+// Détermination de la période effective (l'intervalle personnalisé prime sur l'exercice)
+$effectiveDateStart = !empty($searchDateStart) ? $searchDateStart : ($selectedFy !== null ? $selectedFy['date_start'] : null);
+$effectiveDateEnd   = !empty($searchDateEnd) ? $searchDateEnd : ($selectedFy !== null ? $selectedFy['date_end'] : null);
+
 // 2. Colonnes : taux de TVA actifs avec indice configuré (ex: 20%, 10%, 5.5%, 0%)
 $vatColumns = array();
 $indiceToColKey = array();
@@ -146,9 +154,11 @@ $sqlBk .= " FROM " . MAIN_DB_PREFIX . "accounting_bookkeeping";
 $sqlBk .= " WHERE entity = " . ((int) $conf->entity);
 $sqlBk .= " AND doc_type = 'customer_invoice'";
 $sqlBk .= " AND numero_compte LIKE '7%'";
-if ($selectedFy !== null) {
-    $sqlBk .= " AND doc_date >= '" . $db->idate($selectedFy['date_start']) . "'";
-    $sqlBk .= " AND doc_date <= '" . $db->idate($selectedFy['date_end']) . "'";
+if (!empty($effectiveDateStart)) {
+    $sqlBk .= " AND doc_date >= '" . $db->idate($effectiveDateStart) . "'";
+}
+if (!empty($effectiveDateEnd)) {
+    $sqlBk .= " AND doc_date <" . "= '" . $db->idate($effectiveDateEnd) . "'";
 }
 $sqlBk .= " GROUP BY numero_compte";
 
@@ -224,25 +234,43 @@ $linkback = '<a href="' . DOL_URL_ROOT . '/custom/vatventilation/tabs/definition
 $linkback .= '<a href="' . DOL_URL_ROOT . '/custom/vatventilation/tabs/anomalies.php" class="button">Contrôle des anomalies GL</a>';
 print load_fiche_titre('Balance Grand Livre par comptes et taux de TVA (' . dol_escape_htmltag($pcgVersion) . ')', $linkback, 'title_accountancy');
 
-print '<form method="GET" action="' . $_SERVER['PHP_SELF'] . '" style="margin-bottom: 15px;">';
-print '<table class="noborder centpercent">';
-print '<tr class="oddeven">';
-print '<td class="titlefield"><strong>Exercice comptable :</strong></td>';
-print '<td>';
-print '<select name="search_fiscalyear" class="flat" onchange="this.form.submit();">';
-print '<option value="0"' . ($searchFiscalYear === 0 ? ' selected="selected"' : '') . '>Tous les exercices comptables</option>';
+$form = new Form($db);
+
+print '<' . 'form method="GET" action="' . $_SERVER['PHP_SELF'] . '" style="margin-bottom: 15px;">';
+print '<' . 'table class="noborder centpercent">';
+
+// Ligne 1 : Exercice comptable
+print '<' . 'tr class="oddeven">';
+print '<' . 'td class="titlefield"><strong>Exercice comptable :</strong></td>';
+print '<' . 'td>';
+print '<' . 'select name="search_fiscalyear" id="search_fiscalyear" class="flat" onchange="jQuery(\'#search_date_start, #search_date_end\').val(\'\'); this.form.submit();">';
+print '<' . 'option value="0"' . ($searchFiscalYear === 0 ? ' selected="selected"' : '') . '>Tous les exercices comptables</option>';
 foreach ($fiscalYears as $fyId => $fy) {
-    $selected = ($searchFiscalYear === $fyId) ? ' selected="selected"' : '';
+    $selected = ($searchFiscalYear === $fyId && empty($searchDateStart) && empty($searchDateEnd)) ? ' selected="selected"' : '';
     $periodText = dol_print_date($fy['date_start'], 'day') . ' - ' . dol_print_date($fy['date_end'], 'day');
     $statusText = !empty($fy['statut']) ? ' [Clôturé]' : ' [Ouvert]';
-    print '<option value="' . $fyId . '"' . $selected . '>' . dol_escape_htmltag($fy['label']) . ' (' . $periodText . ')' . $statusText . '</option>';
+    print '<' . 'option value="' . $fyId . '"' . $selected . '>' . dol_escape_htmltag($fy['label']) . ' (' . $periodText . ')' . $statusText . '</option>';
 }
-print '</select> ';
-print '<input type="submit" class="button small" value="' . $langs->trans("Filter") . '">';
+print '</select>';
 print '</td>';
 print '</tr>';
+
+// Ligne 2 : Intervalle de dates personnalisé
+print '<' . 'tr class="oddeven">';
+print '<' . 'td><strong>Intervalle de dates :</strong></td>';
+print '<' . 'td>';
+print 'Du ' . $form->selectDate($searchDateStart ? $searchDateStart : -1, 'search_date_start', 0, 0, 1, '', 1, 0);
+print ' au ' . $form->selectDate($searchDateEnd ? $searchDateEnd : -1, 'search_date_end', 0, 0, 1, '', 1, 0);
+print ' <' . 'input type="submit" class="button small" value="' . $langs->trans("Filter") . '">';
+if (!empty($searchDateStart) || !empty($searchDateEnd)) {
+    print ' <' . 'a href="' . $_SERVER['PHP_SELF'] . '?search_fiscalyear=' . ((int) $defaultFiscalYearId) . '" class="button small">Réinitialiser</a>';
+}
+print '</td>';
+print '</tr>';
+
 print '</table>';
 print '</form>';
+
 
 print '<table class="noborder centpercent">';
 print '<tr class="liste_titre">';

@@ -39,18 +39,22 @@ class VATventilationHelper
         $baseAccount = trim((string) $baseAccount);
         $rateKey = (string) ((float) $vatRate);
 
-        if (!self::isAccountAllowed($baseAccount, $allowedRoots) || !isset($vatMap[$rateKey])) {
+        // Ignorer si le compte est déjà indicé (8 chiffres ou plus), non autorisé, ou sans taux configuré
+        if (strlen($baseAccount) >= 8 || !self::isAccountAllowed($baseAccount, $allowedRoots) || !isset($vatMap[$rateKey])) {
             return null;
         }
 
         $indice = $vatMap[$rateKey];
         $targetAccount = self::buildTargetAccountNumber($baseAccount, $indice);
 
+        if (!empty($excludedAccounts) && in_array($targetAccount, $excludedAccounts)) {
+            return null;
+        }
+
         $accTarget = new AccountingAccount($db);
         if ($accTarget->fetch(0, $targetAccount, true) > 0 && $accTarget->id > 0) {
             $status = !empty($accTarget->active) ? 'active' : 'inactive';
         } else {
-            // Vérifier que le compte père existe bien avant de proposer la création (badge orange)
             $accParent = new AccountingAccount($db);
             if ($accParent->fetch(0, $baseAccount, true) <= 0 || $accParent->id <= 0) {
                 return null;
@@ -72,7 +76,7 @@ class VATventilationHelper
     public static function getOrCreateIndexedAccount($db, $user, $parentAccountNumber, $targetAccountNumber, $vatRate)
     {
         $accTarget = new AccountingAccount($db);
-        if ($accTarget->fetch(0, $targetAccountNumber, true) > 0 && $accTarget->id > 0) {
+        if ($accTarget->fetch(0, $targetAccountNumber, true, 0) && $accTarget->id > 0) {
             if (empty($accTarget->active)) {
                 setEventMessages('Ventilation indicée ignorée : le compte ' . $targetAccountNumber . ' est désactivé dans le plan comptable.', null, 'warnings');
                 return 0;
@@ -81,38 +85,39 @@ class VATventilationHelper
         }
 
         $accParent = new AccountingAccount($db);
-        if ($accParent->fetch(0, $parentAccountNumber, true) <= 0 || $accParent->id <= 0) {
+        if (!$accParent->fetch(0, $parentAccountNumber, true, 0) || $accParent->id <= 0) {
             return 0;
         }
 
         $newAcc = new AccountingAccount($db);
-        $newAcc->fk_pcg_version         = $accParent->fk_pcg_version;
-        $newAcc->pcg_type               = $accParent->pcg_type;
-        $newAcc->pcg_subtype            = $accParent->pcg_subtype;
-        $newAcc->account_number         = $targetAccountNumber;
-        $newAcc->account_parent         = $accParent->id;
-        $newAcc->label                  = trim($accParent->label) . ' - ' . price2num($vatRate) . '%';
-        $newAcc->labelshort             = dol_trunc($accParent->labelshort, 32, 'right', 'UTF-8', 1);
+        $newAcc->fk_pcg_version = $accParent->fk_pcg_version;
+        $newAcc->pcg_type = $accParent->pcg_type;
+        $newAcc->pcg_subtype = $accParent->pcg_subtype;
+        $newAcc->account_number = $targetAccountNumber;
+        $newAcc->account_parent = $accParent->id;
+        $newAcc->label = trim($accParent->label) . ' ' . price2num($vatRate);
+        $newAcc->labelshort = dol_trunc($accParent->labelshort, 32, 'right', 'UTF-8', 1);
         $newAcc->fk_accounting_category = $accParent->fk_accounting_category;
-        $newAcc->reconcilable           = $accParent->reconcilable;
-        $newAcc->centralized            = $accParent->centralized;
-        $newAcc->active                 = 1;
+        $newAcc->reconcilable = $accParent->reconcilable;
+        $newAcc->centralized = $accParent->centralized;
+        $newAcc->active = 1;
 
         $newId = $newAcc->create($user);
 
         if ($newId > 0) {
-            if (!empty($accParent->fk_accounting_category) && $accParent->fk_accounting_category > 0) {
-                $sqlCat = "UPDATE " . MAIN_DB_PREFIX . "accounting_account";
-                $sqlCat .= " SET fk_accounting_category = " . ((int) $accParent->fk_accounting_category);
-                $sqlCat .= " WHERE rowid = " . ((int) $newId);
-                $db->query($sqlCat);
+            if (!empty($accParent->fk_accounting_category) && (int) $accParent->fk_accounting_category > 0) {
+                $newAcc->fetch($newId);
+                $newAcc->fk_accounting_category = (int) $accParent->fk_accounting_category;
+                if ($newAcc->update($user) < 0) {
+                    setEventMessages($newAcc->error, $newAcc->errors, 'errors');
+                }
             }
 
             setEventMessages('Compte comptable indicé créé : ' . $targetAccountNumber . ' (' . $newAcc->label . ')', null, 'mesgs');
             return (int) $newId;
         } else {
             setEventMessages('Erreur création compte ' . $targetAccountNumber . ' : ' . $newAcc->error, $newAcc->errors, 'errors');
+            return 0;
         }
-        return 0;
     }
 }

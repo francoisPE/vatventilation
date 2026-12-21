@@ -18,6 +18,9 @@ if (!$user->hasRight('accounting', 'read') && !$user->admin) {
     accessforbidden();
 }
 
+$action = GETPOST('action', 'aZ09');
+$toselect = GETPOST('toselect', 'array');
+
 // 1. Exercices comptables (llx_accounting_fiscalyear)
 $fiscalYears = array();
 $defaultFiscalYearId = 0;
@@ -56,6 +59,74 @@ if ($resFy) {
 $searchFiscalYear = GETPOSTISSET('search_fiscalyear') ? GETPOSTINT('search_fiscalyear') : $defaultFiscalYearId;
 $selectedFy = ($searchFiscalYear > 0 && isset($fiscalYears[$searchFiscalYear])) ? $fiscalYears[$searchFiscalYear] : null;
 
+/*
+ * Action : Suppression de l'écriture du Grand Livre et réinitialisation de la ventilation facture
+ */
+if ($action === 'reset_ventilation' && !empty($toselect) && ($user->hasRight('accounting', 'bind', 'write') || $user->admin)) {
+    // Dédoublonner les IDs de factures sélectionnées
+    $uniqueFacIds = array_unique(array_map('intval', $toselect));
+
+    $db->begin();
+    $nbInvoicesReset = 0;
+    $nbErrors = 0;
+
+    foreach ($uniqueFacIds as $facId) {
+        if ($facId == 0) {
+            continue;
+        }
+
+        // Vérifier qu'aucune ligne de cette facture dans le Grand Livre n'est déjà validée / clôturée
+        $sqlCheck = "SELECT COUNT(rowid) as nb_locked FROM " . MAIN_DB_PREFIX . "accounting_bookkeeping";
+        $sqlCheck .= " WHERE doc_type = 'customer_invoice'";
+        $sqlCheck .= " AND fk_doc = " . ((int) $facId);
+        $sqlCheck .= " AND entity = " . ((int) $conf->entity);
+        $sqlCheck .= " AND date_validated IS NOT NULL";
+
+        $resCheck = $db->query($sqlCheck);
+        if ($resCheck && ($objCheck = $db->fetch_object($resCheck))) {
+            if ((int) $objCheck->nb_locked != 0) {
+                setEventMessages('Facture #' . $facId . ' : écriture déjà validée en comptabilité, suppression impossible.', null, 'warnings');
+                $nbErrors++;
+                continue;
+            }
+        }
+
+        // 1. Supprimer toutes les écritures de cette facture dans le Grand Livre (pour garder la pièce équilibrée)
+        $sqlDelBk = "DELETE FROM " . MAIN_DB_PREFIX . "accounting_bookkeeping";
+        $sqlDelBk .= " WHERE doc_type = 'customer_invoice'";
+        $sqlDelBk .= " AND fk_doc = " . $facId;
+        $sqlDelBk .= " AND entity = " . ((int) $conf->entity);
+
+        if (!$db->query($sqlDelBk)) {
+            setEventMessages('Erreur suppression Grand Livre facture #' . $facId . ' : ' . $db->lasterror(), null, 'errors');
+            $nbErrors++;
+            continue;
+        }
+
+        // 2. Réinitialiser la ventilation comptable sur toutes les lignes de la facture
+        $sqlResetLines = "UPDATE " . MAIN_DB_PREFIX . "facturedet";
+        $sqlResetLines .= " SET fk_code_ventilation = 0";
+        $sqlResetLines .= " WHERE fk_facture = " . $facId;
+
+        if (!$db->query($sqlResetLines)) {
+            setEventMessages('Erreur réinitialisation lignes facture #' . $facId . ' : ' . $db->lasterror(), null, 'errors');
+            $nbErrors++;
+            continue;
+        }
+
+        $nbInvoicesReset++;
+    }
+
+    if ($nbErrors === 0) {
+        $db->commit();
+        if ($nbInvoicesReset > 0) {
+            setEventMessages($nbInvoicesReset . ' facture(s) déventilée(s) et supprimée(s) du Grand Livre avec succès.', null, 'mesgs');
+        }
+    } else {
+        $db->rollback();
+    }
+}
+
 $rootsConf = trim(getDolGlobalString('VATVENTILATION_ALLOWED_ROOTS', '704'));
 $allowedRoots = ($rootsConf !== '') ? array_map('trim', explode(',', $rootsConf)) : array();
 
@@ -88,7 +159,7 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
 
     if (!empty($likeClauses)) {
         // 3. Écritures non nulles du Grand Livre sur l'exercice sélectionné
-        $sqlBk = "SELECT bk.rowid as bk_id, bk.doc_date, bk.doc_ref, bk.fk_doc, bk.numero_compte, bk.label_compte, bk.montant, bk.sens";
+        $sqlBk = "SELECT bk.rowid as bk_id, bk.doc_date, bk.doc_ref, bk.fk_doc, bk.numero_compte, bk.label_compte, bk.montant, bk.sens, bk.date_validated";
         $sqlBk .= " FROM " . MAIN_DB_PREFIX . "accounting_bookkeeping as bk";
         $sqlBk .= " WHERE bk.entity = " . ((int) $conf->entity);
         $sqlBk .= " AND bk.doc_type = 'customer_invoice'";
@@ -198,6 +269,7 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
                 foreach ($invoiceLinesByRoot[$facId][$bkRoot] as $expData) {
                     if ($expData['expectedAccount'] !== $bkAccount) {
                         $anomalies[] = array(
+                            'bk_id'           => (int) $bk->bk_id,
                             'doc_date'        => $db->jdate($bk->doc_date),
                             'doc_ref'         => $bk->doc_ref,
                             'fk_doc'          => $facId,
@@ -205,6 +277,7 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
                             'bk_label'        => $bk->label_compte,
                             'montant'         => $bk->montant,
                             'sens'            => $bk->sens,
+                            'date_validated'  => $bk->date_validated,
                             'tva_display'     => implode(', ', $expData['tva_rates']),
                             'prod_display'    => implode(', ', $expData['products']),
                             'expectedAccount' => $expData['expectedAccount'],
@@ -216,6 +289,7 @@ if (!empty($allowedRoots) && !empty($vatMap)) {
         }
     }
 }
+
 /*
  * Affichage
  */
@@ -225,6 +299,7 @@ $linkback = '<a href="' . DOL_URL_ROOT . '/custom/vatventilation/tabs/definition
 $linkback .= '<a href="' . DOL_URL_ROOT . '/custom/vatventilation/tabs/balance.php" class="button">Balance Grand Livre / TVA</a>';
 print load_fiche_titre('Contrôle des anomalies Grand Livre / Indices TVA', $linkback, 'title_accountancy');
 
+// Formulaire de filtre par exercice comptable
 print '<form method="GET" action="' . $_SERVER['PHP_SELF'] . '" style="margin-bottom: 15px;">';
 print '<div class="fichecenter">';
 print '<table class="noborder centpercent">';
@@ -251,8 +326,20 @@ print '<div class="info">';
 if ($selectedFy !== null) {
     print 'Contrôle sur l\'exercice comptable <strong>' . dol_escape_htmltag($selectedFy['label']) . '</strong> (du ' . dol_print_date($selectedFy['date_start'], 'day') . ' au ' . dol_print_date($selectedFy['date_end'], 'day') . '). ';
 }
-print 'Cette page liste les écritures du grand livre (factures clients) dont le <strong>sous-compte comptable</strong> ne correspond pas au compte indicé attendu pour la TVA de la ligne de facture.';
+print 'Cochez les lignes pour supprimer l\'écriture de la facture dans le Grand Livre et réinitialiser sa ventilation.';
 print '</div>';
+
+// Formulaire d'action groupée
+print '<form method="POST" action="' . $_SERVER['PHP_SELF'] . '">';
+print '<input type="hidden" name="token" value="' . newToken() . '">';
+print '<input type="hidden" name="action" value="reset_ventilation">';
+print '<input type="hidden" name="search_fiscalyear" value="' . ((int) $searchFiscalYear) . '">';
+
+if (!empty($anomalies)) {
+    print '<div class="tabsAction" style="margin-bottom: 10px; text-align: right;">';
+    print '<input type="submit" class="butActionDelete" value="Supprimer du Grand Livre et déventiler" onclick="return confirm(\'Confirmer la suppression de l\\\'écriture comptable dans le Grand Livre et la réinitialisation de la ventilation pour les factures sélectionnées ?\');">';
+    print '</div>';
+}
 
 print '<table class="noborder centpercent">';
 print '<tr class="liste_titre">';
@@ -263,6 +350,7 @@ print '<td class="center">TVA</td>';
 print '<td>Compte enregistré (Grand Livre)</td>';
 print '<td>Compte attendu</td>';
 print '<td class="right">Montant écriture</td>';
+print '<td class="center"><input type="checkbox" id="checkall_bk" title="Tout sélectionner" onclick="jQuery(\'.checkforselect\').prop(\'checked\', this.checked);"></td>';
 print '</tr>';
 
 if (!empty($anomalies)) {
@@ -271,6 +359,7 @@ if (!empty($anomalies)) {
     foreach ($anomalies as $item) {
         $facturestatic->id = $item['fk_doc'];
         $facturestatic->ref = $item['doc_ref'];
+        $isLocked = !empty($item['date_validated']) || ($selectedFy !== null && !empty($selectedFy['statut']));
 
         print '<tr class="oddeven">';
         print '<td>' . dol_print_date($item['doc_date'], 'day') . '</td>';
@@ -288,6 +377,15 @@ if (!empty($anomalies)) {
         print '</td>';
 
         print '<td class="right">' . price(round((float) $item['montant'], 2), 0, '', 1, 2, 2) . ' (' . dol_escape_htmltag($item['sens']) . ')</td>';
+
+        print '<td class="center">';
+        if ($isLocked) {
+            print '<span class="badge badge-status5" title="Écriture validée ou exercice clôturé">Verrouillé</span>';
+        } else {
+            print '<input type="checkbox" class="flat checkforselect" name="toselect[]" value="' . ((int) $item['fk_doc']) . '">';
+        }
+        print '</td>';
+
         print '</tr>';
     }
 } else {
@@ -296,10 +394,11 @@ if (!empty($anomalies)) {
         $msgEmpty .= ' sur l\'exercice ' . dol_escape_htmltag($selectedFy['label']);
     }
     $msgEmpty .= ' : toutes les écritures correspondent aux indices TVA configurés.';
-    print '<tr class="oddeven"><td colspan="7" class="center opacitymedium">' . $msgEmpty . '</td></tr>';
+    print '<tr class="oddeven"><td colspan="8" class="center opacitymedium">' . $msgEmpty . '</td></tr>';
 }
 
 print '</table>';
+print '</form>';
 
 llxFooter();
 $db->close();

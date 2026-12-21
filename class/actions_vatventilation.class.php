@@ -53,10 +53,9 @@ class ActionsVATventilation
         }
 
         if ($action == 'ventil') {
-            $postKey = GETPOSTISSET('toselect') ? 'toselect' : 'mesCodes';
-            $selectedLines = GETPOST($postKey, 'array');
+            $selectedLines = GETPOST('toselect', 'array');
 
-            if (!empty($selectedLines)) {
+            if (!empty($selectedLines) && is_array($selectedLines)) {
                 list($allowedRoots, $excludedAccounts, $vatMap) = $this->getConfigData();
 
                 $cacheTargetIds = array();
@@ -64,8 +63,16 @@ class ActionsVATventilation
 
                 foreach ($selectedLines as $lineId) {
                     $lineId = (int) $lineId;
+                    if ($lineId == 0) {
+                        continue;
+                    }
 
-                    $lineSuggestedId = GETPOSTINT('codeventil_' . $lineId);
+                    // En Dolibarr v21, le select s'appelle codeventil35724 (sans underscore)
+                    $lineSuggestedId = GETPOSTINT('codeventil' . $lineId);
+                    if ($lineSuggestedId <= 0) {
+                        $lineSuggestedId = GETPOSTINT('codeventil_' . $lineId);
+                    }
+
                     $lineSuggestedAccount = '';
                     if ($lineSuggestedId > 0) {
                         $accLine = new AccountingAccount($this->db);
@@ -74,7 +81,7 @@ class ActionsVATventilation
                         }
                     }
 
-                    $sql = "SELECT fd.tva_tx, p.accountancy_code_sell as prod_account";
+                    $sql = "SELECT fd.tva_tx, fd.product_type, p.accountancy_code_sell as prod_account";
                     $sql .= " FROM " . MAIN_DB_PREFIX . "facturedet as fd";
                     $sql .= " LEFT JOIN " . MAIN_DB_PREFIX . "product as p ON fd.fk_product = p.rowid";
                     $sql .= " WHERE fd.rowid = " . $lineId . " LIMIT 1";
@@ -82,6 +89,10 @@ class ActionsVATventilation
                     $resql = $this->db->query($sql);
                     if ($resql && ($obj = $this->db->fetch_object($resql))) {
                         $baseAccount = ($lineSuggestedAccount !== '') ? $lineSuggestedAccount : trim((string) $obj->prod_account);
+                        if ($baseAccount === '') {
+                            $defaultConst = ((int) $obj->product_type === 1) ? 'ACCOUNTING_SERVICE_SOLD_ACCOUNT' : 'ACCOUNTING_PRODUCT_SOLD_ACCOUNT';
+                            $baseAccount = trim(getDolGlobalString($defaultConst, ''));
+                        }
 
                         $resolved = VATventilationHelper::resolveTargetForLine(
                             $this->db,
@@ -105,8 +116,12 @@ class ActionsVATventilation
                                 );
                             }
 
-                            if ($cacheTargetIds[$targetAccount] > 0) {
-                                $this->db->query("UPDATE " . MAIN_DB_PREFIX . "facturedet SET fk_code_ventilation = " . $cacheTargetIds[$targetAccount] . " WHERE rowid = " . $lineId);
+                            $newAccountId = (int) $cacheTargetIds[$targetAccount];
+                            if ($newAccountId > 0) {
+                                $this->db->query("UPDATE " . MAIN_DB_PREFIX . "facturedet SET fk_code_ventilation = " . $newAccountId . " WHERE rowid = " . $lineId);
+                                // Remplacer aussi dans $_POST['codeventil' . $lineId] par sécurité
+                                $_POST['codeventil' . $lineId] = $newAccountId;
+                                $_REQUEST['codeventil' . $lineId] = $newAccountId;
                                 continue;
                             }
                         }
@@ -116,8 +131,8 @@ class ActionsVATventilation
                 }
 
                 // Retirer les lignes déjà ventilées par le module pour que Dolibarr ne les écrase pas
-                $_POST[$postKey] = $linesToKeepForStandard;
-                $_REQUEST[$postKey] = $linesToKeepForStandard;
+                $_POST['toselect'] = $linesToKeepForStandard;
+                $_REQUEST['toselect'] = $linesToKeepForStandard;
             }
         }
 
@@ -207,6 +222,7 @@ class ActionsVATventilation
         }
 
         $jsPayload = json_encode(array(
+            'ajaxUrl'  => DOL_URL_ROOT . '/custom/vatventilation/ajax/resolve.php',
             'roots'    => $allowedRoots,
             'excluded' => $excludedAccounts,
             'vatMap'   => $vatMap,

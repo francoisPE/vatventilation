@@ -5,15 +5,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     const data = window.VATVentilationData;
     const linesMap = data.lines || {};
-    const excludedSet = new Set(data.excluded || []);
-    const activeSet = new Set(data.active || []);
-    const inactiveSet = new Set(data.inactive || []);
-
-    const sortedRoots = [...(data.roots || [])].sort((a, b) => b.length - a.length);
-    const escapedRoots = sortedRoots.map(r => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const accountRegex = escapedRoots.length > 0
-        ? new RegExp("^\\s*(?:×\\s*)?((?:" + escapedRoots.join("|") + ")[0-9]{0,5})(?:\\s|-|$)")
-        : null;
+    const ajaxUrl = data.ajaxUrl || "";
 
     function renderBadge(targetCell, info) {
         const oldBadge = targetCell.querySelector(".vatventilation-badge");
@@ -48,54 +40,7 @@ document.addEventListener("DOMContentLoaded", function () {
         targetCell.appendChild(badge);
     }
 
-    function resolveFromCell(targetCell, lineMeta) {
-        if (!targetCell || !lineMeta || !accountRegex) {
-            return null;
-        }
-
-        let optText = "";
-        const selectEl = targetCell.querySelector("select");
-        const select2El = targetCell.querySelector(".select2-selection__rendered");
-
-        if (selectEl && selectEl.selectedIndex >= 0 && selectEl.options[selectEl.selectedIndex]) {
-            optText = selectEl.options[selectEl.selectedIndex].text.trim();
-        } else if (select2El) {
-            optText = select2El.textContent.trim();
-        }
-
-        const match = optText.match(accountRegex);
-        if (!match) {
-            return null;
-        }
-
-        const baseAccount = match[1];
-        const indice = (data.vatMap || {})[lineMeta.rate];
-        if (!indice) {
-            return null;
-        }
-
-        const padLen = Math.max(baseAccount.length, 8 - indice.length);
-        const targetAccount = baseAccount.padEnd(padLen, "0") + indice;
-
-        if (excludedSet.has(targetAccount)) {
-            return null;
-        }
-
-        let status = "create";
-        if (activeSet.has(targetAccount)) {
-            status = "active";
-        } else if (inactiveSet.has(targetAccount)) {
-            status = "inactive";
-        }
-
-        return {
-            parent: baseAccount,
-            target: targetAccount,
-            status: status,
-            rate: lineMeta.rateText
-        };
-    }
-
+    // Affichage initial à partir des données résolues par le PHP
     const rows = document.querySelectorAll("table.liste tbody tr, table.liste tr.oddeven");
     rows.forEach(function (row) {
         const cells = row.querySelectorAll("td");
@@ -110,13 +55,13 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         const targetCell = cells[cells.length - 2];
-        const initialInfo = lineMeta.resolved || resolveFromCell(targetCell, lineMeta);
-        renderBadge(targetCell, initialInfo);
+        renderBadge(targetCell, lineMeta.resolved);
     });
 
+    // Changement manuel dans le menu déroulant -> interrogation directe de la source de vérité PHP
     function handleSelectChange(selectElement) {
         const row = selectElement.closest("tr");
-        if (!row) {
+        if (!row || !ajaxUrl) {
             return;
         }
         const cells = row.querySelectorAll("td");
@@ -131,10 +76,24 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         const targetCell = cells[cells.length - 2];
-        setTimeout(function () {
-            const updatedInfo = resolveFromCell(targetCell, lineMeta);
-            renderBadge(targetCell, updatedInfo);
-        }, 30);
+        const selectedAccountId = parseInt(selectElement.value, 10) || 0;
+
+        if (selectedAccountId <= 0) {
+            renderBadge(targetCell, null);
+            return;
+        }
+
+        const url = ajaxUrl + "?account_id=" + encodeURIComponent(selectedAccountId) + "&vat_rate=" + encodeURIComponent(lineMeta.rate);
+        fetch(url, { credentials: "same-origin" })
+            .then(function (response) {
+                return response.json();
+            })
+            .then(function (payload) {
+                renderBadge(targetCell, payload.resolved || null);
+            })
+            .catch(function () {
+                renderBadge(targetCell, null);
+            });
     }
 
     document.addEventListener("change", function (e) {
