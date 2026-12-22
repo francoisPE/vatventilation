@@ -21,6 +21,7 @@ class modVATventilation extends DolibarrModules
         $this->module_parts = array(
             'hooks' => array(
                 'main',
+                'accountancycustomerindex',
                 'accountancycustomerlist',
                 'accountancycustomerlines',
             ),
@@ -45,7 +46,7 @@ class modVATventilation extends DolibarrModules
                 'Racines comptables éligibles à la ventilation indicée (séparées par des virgules)',
                 0,
                 'current',
-                1
+                0
             ),
         );
 

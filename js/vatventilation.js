@@ -23,7 +23,15 @@ document.addEventListener("DOMContentLoaded", function () {
         badge.style.marginLeft = "4px";
         badge.style.fontWeight = "bold";
 
-        if (info.status === "active") {
+        if (info.status === "match") {
+            badge.classList.add("badge", "badge-status4");
+            badge.title = "Compte déjà indicé et cohérent avec la TVA (" + info.rate + "%)";
+            badge.textContent = "✓ Indice TVA cohérent";
+        } else if (info.status === "mismatch") {
+            badge.classList.add("badge", "badge-status8");
+            badge.title = "Attention : ce compte à 8 chiffres ne correspond pas à l'indice de la TVA " + info.rate + "%";
+            badge.textContent = "⚠ Incohérence TVA (attendu : " + info.target + ")";
+        } else if (info.status === "active") {
             badge.classList.add("badge", "badge-status4");
             badge.title = "Compte indicé actif (TVA " + info.rate + "%)";
             badge.textContent = "→ " + info.target;

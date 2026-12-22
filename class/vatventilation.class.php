@@ -39,12 +39,42 @@ class VATventilationHelper
         $baseAccount = trim((string) $baseAccount);
         $rateKey = (string) ((float) $vatRate);
 
-        // Ignorer si le compte est déjà indicé (8 chiffres ou plus), non autorisé, ou sans taux configuré
-        if (strlen($baseAccount) >= 8 || !self::isAccountAllowed($baseAccount, $allowedRoots) || !isset($vatMap[$rateKey])) {
+        if (!self::isAccountAllowed($baseAccount, $allowedRoots) || !isset($vatMap[$rateKey])) {
             return null;
         }
 
         $indice = $vatMap[$rateKey];
+
+        // Cas 1 : L'utilisateur a déjà sélectionné un compte sur 8 chiffres (ou plus)
+        if (isset($baseAccount[7])) {
+            $cleanRoot = rtrim(substr($baseAccount, 0, 8 - strlen($indice)), '0');
+            if (!isset($cleanRoot[2])) {
+                $cleanRoot = str_pad($cleanRoot, 3, '0', STR_PAD_RIGHT);
+            }
+            $expectedAccount = self::buildTargetAccountNumber($cleanRoot, $indice);
+
+            if (!empty($excludedAccounts) && in_array($expectedAccount, $excludedAccounts)) {
+                return null;
+            }
+
+            if ($baseAccount === $expectedAccount) {
+                return array(
+                    'parent' => $cleanRoot,
+                    'target' => $baseAccount,
+                    'status' => 'match',
+                    'rate'   => price2num($vatRate)
+                );
+            } else {
+                return array(
+                    'parent' => $cleanRoot,
+                    'target' => $expectedAccount,
+                    'status' => 'mismatch',
+                    'rate'   => price2num($vatRate)
+                );
+            }
+        }
+
+        // Cas 2 : Compte père (moins de 8 chiffres) -> calcul normal du compte indicé
         $targetAccount = self::buildTargetAccountNumber($baseAccount, $indice);
 
         if (!empty($excludedAccounts) && in_array($targetAccount, $excludedAccounts)) {
